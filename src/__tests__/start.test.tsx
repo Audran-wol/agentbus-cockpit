@@ -2345,6 +2345,42 @@ describe('The sessions list and rename', () => {
     r.unmount();
   });
 
+  it.each(['s2', 's1'])('a late rename leaves a newer draft on %s open', async (id) => {
+    let finish!: (response: Response) => void;
+    const svc = fakeService({
+      sessions: [row('s1', { title: 'First' }), row('s2', { title: 'Second' })],
+      events: { s1: oneTurn('s1', 'one'), s2: oneTurn('s2', 'two') },
+      rename: () => new Promise<Response>((resolve) => (finish = resolve)),
+    });
+    const r = await mount(svc);
+    const card = (s: string) => r.container.querySelector(`#sessions .sess[data-session="${s}"]`)!.closest('.sess-row')!;
+    const edit = (s: string) => click(card(s).querySelector('.s-rename'));
+    const input = (s: string) => card(s).querySelector<HTMLInputElement>('.title-edit input')!;
+    try {
+      await edit('s1');
+      await setValue(input('s1'), 'Saved name');
+      await act(async () => {
+        input('s1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(input('s1').disabled).toBe(true);
+
+      // A new edit can be on another row or back on the original row.
+      await edit('s2');
+      if (id === 's1') await edit('s1');
+      const draft = input(id);
+      await setValue(draft, 'Still typing');
+
+      svc.state.sessions[0] = row('s1', { title: 'Saved name' });
+      await act(async () => finish(json({ seq: 101, id: 'evt_r', title: 'Saved name' })));
+      await settle();
+      expect(input(id)).toBe(draft);
+      expect(draft.value).toBe('Still typing');
+      expect(document.activeElement).toBe(draft);
+    } finally {
+      r.unmount();
+    }
+  });
+
   it('the pencil on a row renames it: Enter saves through PATCH, and the row shows the name', async () => {
     const svc = fakeService({
       sessions: [row('s1', { title: 'first words' }), row('s2', { title: 'other', last: '2026-11-05T09:05:00Z' })],
